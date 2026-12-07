@@ -1,425 +1,155 @@
-<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PiCellar - La cave de Condé</title>
+<!-- Page autonome : aucune ressource externe. ?mode=lcd pour l'écran de la cave, sinon page complète. -->
+<link rel="stylesheet" href="static/uPlot.min.css">
+<script src="static/uPlot.iife.min.js"></script>
+<style>
+  * { font-family: Arial, sans-serif; box-sizing: border-box; }
+  body { margin: 8px; text-align: center; background: #ccc url("background_gray_HD.jpg"); }
+  h1 { font-size: 15pt; margin: 6px 0 12px; }
+  #gauges { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px; }
+  #gauges svg { width: 150px; height: 150px; }
+  #last { font-size: 10pt; font-style: italic; margin: 6px 0 14px; }
+  .btn { display: inline-block; padding: 8px 14px; margin: 2px; border: 1px solid #aaa; border-radius: 4px;
+         background: #e6e6e6; cursor: pointer; user-select: none; }
+  .btn input { display: none; }
+  .btn:has(input:checked) { background: #00ff00; }
+  .btn:has(input:disabled) { opacity: .5; cursor: default; }
+  #range { margin: 16px 0 8px; }
+  #chart { width: 100%; }
+  .lcd-only { display: none; }
+  /* Mode écran LCD : pas de courbe, tout tient dans l'écran */
+  body.lcd { background-image: url("background_gray.jpg"); overflow: hidden; margin: 4px; }
+  body.lcd .full-only { display: none; }
+  body.lcd .lcd-only { display: block; }
+  body.lcd header { display: flex; justify-content: space-between; align-items: center; }
+  body.lcd h1 { margin: 0; }
+  body.lcd #gauges svg { width: 23vw; height: 23vw; max-width: 150px; max-height: 150px; }
+  body.lcd #last { margin: 2px 0 6px; }
+  body.lcd .btn { padding: 10px 12px; }
+</style>
+</head>
+<body>
+<header>
+  <span id="clock" class="lcd-only"></span>
+  <h1>--- LA CAVE DE CONDÉ ---</h1>
+  <span id="host" class="lcd-only"></span>
+</header>
+<div id="last"></div>
+<div id="gauges"></div>
+<p><label class="btn"><input type="checkbox" id="isauto">Régulation automatique</label></p>
+<p>
+  <label class="btn"><input type="checkbox" id="coolingOn">Compresseur</label>
+  <label class="btn"><input type="checkbox" id="heatingOn">Chauffage</label>
+  <label class="btn"><input type="checkbox" id="fanOn">Ventilation</label>
+</p>
+<div class="full-only">
+  <div id="range">
+    Du <input type="date" id="from"> au <input type="date" id="to">
+    <label><input type="checkbox" id="autoUpdate"> Mise à jour auto (24 h)</label>
+  </div>
+  <div id="chart"></div>
+</div>
 
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="fr" lang="fr">
-    <head>
+<script>
+const API = "/picellar/api/v1/";
+const LCD = new URLSearchParams(location.search).get("mode") === "lcd";
+const $ = id => document.getElementById(id);
+const get = url => fetch(url, { cache: "no-store" }).then(r => r.json());
+const RELAYS = ["coolingOn", "heatingOn", "fanOn"];
+if (LCD) document.body.classList.add("lcd");
 
-            <title>PiCellar - La cave de Cond�</title>
-            <meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1" />
+// ---- Jauges SVG (remplacent les Gauge Google Charts) ----
+const RED = "#dc3912", GREEN = "#109618", ORANGE = "#ff9900";
+function gauge(label, value, { min = 0, max = 100, bands = [], minor = 2 }) {
+  const ang = v => -135 + (Math.min(Math.max(v, min), max) - min) / (max - min) * 270;
+  const pt = (a, r) => { const t = (a - 90) * Math.PI / 180; return [100 + r * Math.cos(t), 100 + r * Math.sin(t)]; };
+  const arc = (f, t, r) => { const [x0, y0] = pt(ang(f), r), [x1, y1] = pt(ang(t), r);
+    return `M${x0} ${y0}A${r} ${r} 0 ${ang(t) - ang(f) > 180 ? 1 : 0} 1 ${x1} ${y1}`; };
+  let s = `<svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="98" fill="#ccc"/><circle cx="100" cy="100" r="91" fill="#f7f7f7"/>`;
+  for (const [f, t, c] of bands) s += `<path d="${arc(f, t, 80)}" stroke="${c}" stroke-width="14" fill="none"/>`;
+  const n = 4 * minor;
+  for (let i = 0; i <= n; i++) {
+    const v = min + (max - min) * i / n, major = i % minor === 0;
+    const [x0, y0] = pt(ang(v), 87), [x1, y1] = pt(ang(v), major ? 72 : 80);
+    s += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="#333" stroke-width="${major ? 2 : 1}"/>`;
+    if (major) { const [tx, ty] = pt(ang(v), 60); s += `<text x="${tx}" y="${ty + 4}" font-size="12" text-anchor="middle" fill="#333">${+v.toFixed(1)}</text>`; }
+  }
+  const [nx, ny] = pt(ang(value), 76);
+  s += `<text x="100" y="80" font-size="15" text-anchor="middle" fill="#333">${label}</text>`;
+  s += `<line x1="100" y1="100" x2="${nx}" y2="${ny}" stroke="#c63310" stroke-width="4" stroke-linecap="round"/>`;
+  s += `<circle cx="100" cy="100" r="9" fill="#4684ee"/>`;
+  s += `<text x="100" y="155" font-size="22" font-weight="bold" text-anchor="middle" fill="#333">${value}</text></svg>`;
+  return s;
+}
+const T_OPTS = { min: 0, max: 24, minor: 2, bands: [[0, 9, RED], [9, 15, GREEN], [15, 24, RED]] };
+const H_OPTS = { min: 0, max: 100, minor: 5, bands: [[0, 60, ORANGE]] };
 
-			
+async function refreshGauges() {
+  const d = await get(API + "getdata/last");
+  $("gauges").innerHTML = ["t2", "t3", "t1"].map(k => gauge(d[k].label, d[k].value, T_OPTS)).join("")
+                        + gauge(d.hum1.label, d.hum1.value, H_OPTS);
+  $("last").textContent = "Dernières données des capteurs : " + d.date.value.slice(0, 19);
+}
 
-        <script type="text/javascript" src="https://www.google.com/jsapi"></script>
-		<!--
-        <script type="text/javascript" src="http://ajax.googleapis.com/ajax/libs/jquery/1.8.2/jquery.min.js"></script>
-		-->
-		
-		  <link rel="stylesheet" href="//code.jquery.com/ui/1.11.4/themes/smoothness/jquery-ui.css">
-			<script src="//code.jquery.com/jquery-1.10.2.js"></script>
-			<script src="//code.jquery.com/ui/1.11.4/jquery-ui.js"></script>
-		
-		<style media="screen" type="text/css">
-		
-		*{font-family:Arial;}
-		
-		  #jauge_temp_div {
-		  float: left;
-			
-			overflow: hidden;
-			width: 450px;    
-		  }
-		  #jauge_hum_div {
-			
-			overflow: hidden;
-			width: 150px;
-		  }
-		  .center{margin:auto; width: 600px}
-		
-		#chart_div{
-			margin-left: auto;
-			margin-right: auto;
-			//width: 1500px;
-			width: 100%;
-			height:400px;
-		}
+// ---- Boutons de régulation ----
+async function refreshMode() {
+  const m = await get(API + "getmode/");
+  $("isauto").checked = m.isauto.value;
+  for (const k of RELAYS) { $(k).checked = m[k].value; $(k).disabled = m.isauto.value; }
+}
+function sendMode() {
+  const body = { isauto: $("isauto").checked };
+  for (const k of RELAYS) { body[k] = $(k).checked; $(k).disabled = body.isauto; }
+  fetch(API + "setmode/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+for (const k of ["isauto", ...RELAYS]) $(k).addEventListener("change", sendMode);
 
-		
-		.ui-state-active{
-			background: #00ff00;
-		}
-		
-		
-		body {
-			background-image: url("background_gray_HD.jpg");
-		} 
-		</style>
+// ---- Courbe d'historique (page complète uniquement) ----
+let plot, start, end;
+const COLORS = ["#3366cc", "#dc3912", "#ff9900", "#109618", "#990099", "#0099c6", "#dd4477"];
+const dayStr = d => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
-		
-        <script type="text/javascript">
+async function drawChart() {
+  if ($("autoUpdate").checked || !start) { end = new Date(); start = new Date(end - 864e5); $("from").value = dayStr(start); $("to").value = dayStr(end); }
+  const rows = await get(`${API}getdata/gchart/range?startDate=${Math.round(start / 1000)}&endDate=${Math.round(end / 1000)}`);
+  const head = rows.shift(), cols = head.map(() => []);
+  for (const r of rows) {
+    const [y, mo, d, h, mi, s] = r[0].match(/\d+/g).map(Number);   // "Date(2026,11,07,17,26,13)", mois base 0
+    cols[0].push(new Date(y, mo, d, h, mi, s) / 1000);
+    for (let i = 1; i < r.length; i++) cols[i].push(r[i]);
+  }
+  const series = [{}, ...head.slice(1).map((label, i) => {
+    const relay = i >= 4, c = COLORS[i];
+    return { label, stroke: c, width: relay ? 1 : 2, scale: i === 3 ? "%" : relay ? "on" : "°C",
+             fill: relay ? c + "40" : undefined, paths: relay ? uPlot.paths.stepped({ align: 1 }) : undefined };
+  })];
+  const opts = { title: "PiCellar - By Guillaume BRAUX", width: $("chart").clientWidth, height: 400, series,
+    scales: { "%": { range: [0, 80] }, on: { range: [0, 8] } },   // relais 0/1 : bande en bas du graphique
+    axes: [{}, { scale: "°C", label: "Température (Celsius)" }, { scale: "%", side: 1, label: "Humidité (%)", grid: { show: false } }] };
+  if (plot) plot.destroy();
+  plot = new uPlot(opts, cols, $("chart"));
+}
+$("from").addEventListener("change", e => { start = new Date(e.target.value + "T00:00"); drawChart(); });
+$("to").addEventListener("change", e => { end = new Date(e.target.value + "T23:59:59"); drawChart(); });
+$("autoUpdate").addEventListener("change", e => { $("from").disabled = $("to").disabled = e.target.checked; drawChart(); });
+addEventListener("resize", () => plot && plot.setSize({ width: $("chart").clientWidth, height: 400 }));
 
-		// Load the Visualization API and the piechart package.
-		google.load('visualization', '1.1', {
-			'packages' : ['corechart','gauge']
-		});
-
-		// Set a callback to run when the Google Visualization API is loaded.
-		//google.setOnLoadCallback(drawChart);
-
-		var autoUpdate = false;
-		var endDate = new Date();
-		var startDate = new Date(endDate);
-		startDate.setDate(endDate.getDate() - 1);
-		
-		// function setControls(isAuto, heatingOn, coolingOn, fanOn) {
-			
-			
-		// }
-		
-		function updateControlButtons() {
-			var jsonMode = $.ajax({
-					url : "/picellar/api/v1/getmode/",
-					dataType : "json",
-					async : false
-				}).responseText;
-				
-			
-			
-			
-			ModeData = JSON.parse(jsonMode);
-			
-			
-			//POST TEST -------------
-			
-			isAuto = ModeData["isauto"]["value"];
-			heatingOn = ModeData["heatingOn"]["value"];
-			coolingOn = ModeData["coolingOn"]["value"];
-			fanOn = ModeData["fanOn"]["value"];
-					
-			console.log("Auto "+isAuto);
-			
-			$("#fanButton").prop("checked",fanOn).button("refresh");
-			$("#gfButton").prop("checked",coolingOn).button("refresh");
-			$("#heaterButton").prop("checked",heatingOn).button("refresh");
-			
-			if (isAuto) {
-				$("#controlButtonSet").buttonset( "disable" );
-				$("#autoButton").prop("checked",isAuto).button("refresh");
-			}
-			else {
-				$("#controlButtonSet").buttonset( "enable" );
-				$("#autoButton").prop("checked",isAuto).button("refresh");
-			}
-
-		}
-
-		function setControl()
-		{
-			//console.log("buttonState : "+$("#autoButton").prop('checked'));
-			
-			jsconData = "{\"isauto\":"+$("#autoButton").prop('checked')+",\"heatingOn\":"+$("#heaterButton").prop('checked')+", \"coolingOn\":"+$("#gfButton").prop('checked')+", \"fanOn\":"+$("#fanButton").prop('checked')+"}";
-			
-			//$("#autoButton").checked
-			
-			//JSON.stringify(ModeData)
-			
-			$.ajax("/picellar/api/v1/setmode/", {
-			data : jsconData,
-			dataType : "json",
-			contentType : 'application/json',
-			type : 'POST'})
-			
-		}
-		
-		function drawJauges() {
-		
-			var jsonGaugeGraph = $.ajax({
-					url : "/picellar/api/v1/getdata/last",
-					dataType : "json",
-					async : false
-				}).responseText;
-				
-			GaugeData = JSON.parse(jsonGaugeGraph);
-			//console.log(JSON.stringify(GaugeData, null, "  "));
-			//console.log(GaugeData["heatingOn"]["value"]);
-			
-			tempGaugeTable = [
-		   [GaugeData["t2"]["label"], GaugeData["t3"]["label"], GaugeData["t1"]["label"]],
-		   [GaugeData["t2"]["value"], GaugeData["t3"]["value"], GaugeData["t1"]["value"]]
-		   
-		   ];
-		   
-		   	humGaugeTable = [
-		   [GaugeData["hum1"]["label"]],
-		   [GaugeData["hum1"]["value"]]
-		   ];
-
-			var tempGaugeGCdata = new google.visualization.arrayToDataTable(tempGaugeTable);
-			var humGaugeGCdata = new google.visualization.arrayToDataTable(humGaugeTable);
-			
-			var optionsTempGauge = {
-				redFrom: 0,
-				redTo: 9,
-				yellowFrom: 15,
-				yellowTo: 24,
-				yellowColor : '#DC3912',
-				greenFrom: 9,
-				greenTo: 15,
-				min: 0,
-				max : 24,
-				minorTicks: 2
-			};
-			
-			var optionsHumGauge = {
-				yellowFrom: 0,
-				yellowTo: 60,
-				minorTicks: 5
-
-			};
-			
-			var chart = new google.visualization.Gauge(document.getElementById('jauge_temp_div'));
-			chart.draw(tempGaugeGCdata, optionsTempGauge);
-			var chart = new google.visualization.Gauge(document.getElementById('jauge_hum_div'));
-			chart.draw(humGaugeGCdata, optionsHumGauge);
-			
-			$('#lastUpdateTime').text('Derni�res donn�es des capteurs : '+ GaugeData["date"]["value"]);
-		}
-		
-		function drawChart() {
-
-		
-			if (autoUpdate) {
-				endDate = new Date();
-				startDate = new Date(endDate);
-				startDate.setDate(endDate.getDate() - 1);
-			}
-				
-		
-			var jsonDataGraph = $.ajax({
-					url : "/picellar/api/v1/getdata/gchart/range?startDate=" +  Math.round(startDate.getTime() / 1000) + "&endDate=" +  Math.round(endDate.getTime() / 1000),
-					dataType : "json",
-					async : false
-				}).responseText;
-
-			var dataGraph = new google.visualization.arrayToDataTable(JSON.parse(jsonDataGraph));
-			
-
-			var options = {
-				title : 'PiCellar - By Guillaume BRAUX',
-				//width : 1500,
-				//height : 400,
-				backgroundColor: { fill:'transparent' },
-				series : {
-					0 : {
-						targetAxisIndex : 1
-					},
-					1 : {
-						targetAxisIndex : 1
-					},
-					2 : {
-						targetAxisIndex : 1
-					},
-					3 : {
-						targetAxisIndex : 0
-					},
-					4 : {
-						targetAxisIndex : 1,
-						type : 'area'
-					},
-					5 : {
-						targetAxisIndex : 1,
-						type : 'area'
-					},
-					6 : {
-						targetAxisIndex : 1,
-						type : 'area'
-					}
-				},
-				vAxes : {
-					// Adds titles to each axis.
-					1 : {
-						title : 'Temp�rature (Celsius)'
-					},
-					0 : {
-						title : 'Humidit� (%)',
-						viewWindow:{
-							max:80,
-							min:0
-						},
-					}
-				},
-				hAxis : {
-					format : 'MMM d, y HH:mm'
-				}
-			};
-			
-			var optionsGauge = {
-				title : 'PiCellar Jauge',
-				redFrom: 90,
-				redTo: 100
-			};
-
-			var chart = new google.visualization.ComboChart(document.getElementById('chart_div'));
-			chart.draw(dataGraph, options);
-		}
-        </script>
-
-
-        <script type="text/javascript">
-
-		//$(document).ready(function () {
-		$(window).load(function () {
-			// First load the chart once
-			console.log("loaded");
-			drawChart();
-			drawJauges();
-			updateControlButtons();
-			
-			// Set interval to call the drawChart again
-			setInterval(drawJauges, 10000);
-			setInterval(updateControlButtons, 10000);
-		});
-
-		function SetAutoUpdate(enable) {
-			
-			if (enable) {
-				autoUpdate = true;
-				drawChart();
-				window.refreshIntervalId = setInterval(drawChart, 60000);
-				console.log("Refresh active. ID = " + window.refreshIntervalId);
-			}
-			else {
-				autoUpdate = false;
-				clearInterval(window.refreshIntervalId );
-				console.log("Refresh Desactive. ID = " + window.refreshIntervalId);
-			}
-		}
-		
-		$(function () {
-			$("#from").datepicker({
-				defaultDate : "+1w",
-				changeMonth : true,
-				onClose : function (selectedDate) {
-					$("#to").datepicker("option", "minDate", selectedDate);
-				},
-
-				onSelect : function (dateText, inst) {
-
-					var date = $(this).datepicker('getDate');
-					//alert(date);
-					startDate = date;
-					drawChart();
-				}
-
-			});
-
-			$("#to").datepicker({
-				defaultDate : "+1w",
-				changeMonth : true,
-				onClose : function (selectedDate) {
-					$("#from").datepicker("option", "maxDate", selectedDate);
-				},
-
-				onSelect : function (dateText, inst) {
-
-					var date = $(this).datepicker('getDate');
-					endDate = date;
-					drawChart();
-				}
-
-			});
-
-			$("#from").datepicker('setDate', startDate);
-			$("#to").datepicker('setDate', endDate);
-
-			$("#autoUpdateBox").change(function () {
-				if (this.checked) {
-					//alert("Auto Update est maintenant activ�");
-					$("#from").datepicker('disable');
-					$("#to").datepicker('disable');
-					//autoUpdate = true;
-					//drawChart();
-					SetAutoUpdate(true);
-				} else {
-					$("#from").datepicker('enable');
-					$("#to").datepicker('enable');
-					//autoUpdate = false;
-					//drawChart();
-					SetAutoUpdate(false);
-				}
-			});
-			
-			    $( "#autoButton" ).button();
-				
-				$( "#controlButtonSet" ).buttonset();
-				
-				
-				
-				$("#autoButton").change(function () {
-				
-				setControl()
-					
-				if (this.checked) {
-					$( "#controlButtonSet" ).buttonset( "disable" );
-				} else {
-					$( "#controlButtonSet" ).buttonset( "enable" );
-				}
-			});
-			
-			
-			$("#controlButtonSet").change(function () {
-				setControl()
-			});
-			
-			
-			$(window).resize(function() {
-				if(this.resizeTO) clearTimeout(this.resizeTO);
-				this.resizeTO = setTimeout(function() {
-					$(this).trigger('resizeEnd');
-				}, 500);
-			});
-
-			//redraw graph when window resize is completed  
-			$(window).on('resizeEnd', function() {
-				drawChart();
-			});
-			
-		});
-		
-        </script>
-
-    </head>
-    <body>
-	
-	<div align="center">
-	<b style="font-size:15pt;">--- LA CAVE DE COND� ---</b>
-	<br>
-	<br>
-		
-		<div class="center">
-			<div id="jauge_temp_div"> </div>
-			<div id="jauge_hum_div"> </div>
-			<div id="lastUpdateTime"></div>
-		</div>
-		
-		<br>
-		
-		<input align="center"  type="checkbox" id="autoButton"><label for="autoButton">R�gulation Automatique</label>
-		<br><br>
-		<div id="controlButtonSet" align="center" >
-		  <input type="checkbox" id="gfButton"><label for="gfButton">Compresseur</label>
-		  <input type="checkbox" id="heaterButton"><label for="heaterButton">Chauffage</label>
-		  <input type="checkbox" id="fanButton"><label for="fanButton">Ventilation</label>
-		</div>
-		<br>
-		<label for="from">From</label>
-		<input type="text" id="from" name="from">
-		<label for="to">to</label>
-		<input type="text" id="to" name="to">
-
-		<INPUT type="checkbox" id="autoUpdateBox" name="autoUpdateBox" value="0"> Auto Update (1 day)
-		
-		<div align="center" id="chart_div"> </div>
-	</div>
- 
-
-    </body>
+// ---- Démarrage ----
+refreshGauges(); refreshMode();
+setInterval(refreshGauges, 10000); setInterval(refreshMode, 10000);
+if (LCD) {
+  $("host").textContent = location.hostname;
+  const tick = () => $("clock").textContent = new Date().toLocaleTimeString("fr-FR");
+  tick(); setInterval(tick, 1000);
+} else {
+  drawChart();
+  setInterval(() => $("autoUpdate").checked && drawChart(), 60000);
+}
+</script>
+</body>
 </html>
