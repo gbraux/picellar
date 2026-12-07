@@ -46,7 +46,7 @@ def getModeJson():
 
 def getDataJson(isGoogleChart, startDate, endDate):
 	
-	conn = sqlite3.connect('tempdb.db', detect_types=sqlite3.PARSE_DECLTYPES|sqlite3.PARSE_COLNAMES)
+	conn = sqlite3.connect(picellar_config.DB_PATH, detect_types=sqlite3.PARSE_DECLTYPES|sqlite3.PARSE_COLNAMES)
 	cursor = conn.cursor()
 
 	# Commande buggé ?
@@ -97,7 +97,7 @@ def getDataJson(isGoogleChart, startDate, endDate):
 	return data
 
 def getLastDataJson(isGoogleChart):
-	conn = sqlite3.connect('tempdb.db', detect_types=sqlite3.PARSE_DECLTYPES|sqlite3.PARSE_COLNAMES)
+	conn = sqlite3.connect(picellar_config.DB_PATH, detect_types=sqlite3.PARSE_DECLTYPES|sqlite3.PARSE_COLNAMES)
 	cursor = conn.cursor()
 	sqlCommand = "SELECT time, t1, t2, t3, hum1, coolingOn, heatingOn, fanOn FROM celltemp ORDER BY time DESC LIMIT 1"
 
@@ -149,6 +149,28 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     """Handle requests in a separate thread."""
 	
 class MyRequestHandler(http.server.SimpleHTTPRequestHandler):
+	# Les fichiers statiques (index.html, ...) sont servis depuis le dossier de l'appli,
+	# quel que soit le repertoire courant du processus.
+	def __init__(self, *args, **kwargs):
+		super().__init__(*args, directory=picellar_config.BASE_DIR, **kwargs)
+
+	# Python 3 : wfile.write() n'accepte que des bytes
+	def _send(self, data):
+		if isinstance(data, str):
+			data = data.encode('utf-8')
+		self.wfile.write(data)
+
+	# Ne jamais exposer le code, la base ni les listings de dossiers.
+	def list_directory(self, path):
+		self.send_error(404, 'File not found')
+		return None
+
+	def send_head(self):
+		if self.path.split('?')[0].lower().endswith(('.py', '.pyc', '.db', '.txt', '.log', '.md', '.sh')):
+			self.send_error(404, 'File not found')
+			return None
+		return super().send_head()
+
 	def do_GET(self):
 	
 		####### !!!!!! FOR GOOGLE CHART HACK !!!!!! #######
@@ -158,7 +180,7 @@ class MyRequestHandler(http.server.SimpleHTTPRequestHandler):
 			self.send_header('Content-Type', 'application/json')
 			self.send_header('Access-Control-Allow-Origin', '*')
 			self.end_headers()
-			self.wfile.write(getLastDataJson(True))
+			self._send(getLastDataJson(True))
 		
 		elif None != re.search('/picellar/api/v1/getdata/gchart/range', self.path):
 
@@ -172,7 +194,7 @@ class MyRequestHandler(http.server.SimpleHTTPRequestHandler):
 			startDate = datetime.datetime.fromtimestamp(float(query_components["startDate"][0]))
 			endDate = datetime.datetime.fromtimestamp(float(query_components["endDate"][0]))
 			data = getDataJson(True,startDate,endDate)
-			self.wfile.write(data)
+			self._send(data)
 
 		elif None != re.search('/picellar/api/v1/getdata/gchart/', self.path):
 			self.send_response(200)
@@ -181,7 +203,7 @@ class MyRequestHandler(http.server.SimpleHTTPRequestHandler):
 			self.end_headers()
 			
 			data = getDataJson(True,datetime.datetime.now() - datetime.timedelta(days=1),datetime.datetime.now())
-			self.wfile.write(data)
+			self._send(data)
 		
 		###### STANDARD JSON ######
 		elif None != re.search('/picellar/api/v1/getdata/last', self.path):
@@ -189,7 +211,7 @@ class MyRequestHandler(http.server.SimpleHTTPRequestHandler):
 			self.send_header('Content-Type', 'application/json')
 			self.send_header('Access-Control-Allow-Origin', '*')
 			self.end_headers()
-			self.wfile.write(getLastDataJson(False).encode())
+			self._send(getLastDataJson(False).encode())
 			
 		elif None != re.search('/picellar/api/v1/getdata/range', self.path):
 
@@ -203,14 +225,14 @@ class MyRequestHandler(http.server.SimpleHTTPRequestHandler):
 			startDate = datetime.datetime.fromtimestamp(float(query_components["startDate"][0]))
 			endDate = datetime.datetime.fromtimestamp(float(query_components["endDate"][0]))
 			data = getDataJson(False,startDate,endDate)
-			self.wfile.write(data)
+			self._send(data)
 			
 		elif None != re.search('/picellar/api/v1/getmode/', self.path):
 			self.send_response(200)
 			self.send_header('Content-Type', 'application/json')
 			self.send_header('Access-Control-Allow-Origin', '*')
 			self.end_headers()
-			self.wfile.write(getModeJson())
+			self._send(getModeJson())
 
 		else:
 			return http.server.SimpleHTTPRequestHandler.do_GET(self)
@@ -222,7 +244,7 @@ class MyRequestHandler(http.server.SimpleHTTPRequestHandler):
 			self.send_header('Access-Control-Allow-Origin', '*')
 			self.end_headers()
 			
-			content_len = int(self.headers.getheader('content-length', 0))
+			content_len = int(self.headers.get('content-length', 0))
 			post_body = self.rfile.read(content_len)
 			
 			modeDatas = json.loads(post_body)

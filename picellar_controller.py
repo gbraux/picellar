@@ -220,7 +220,7 @@ def hvacControler(current_temp, temp_max, temp_min):
 		setFan(True);
 
 def initDB():
-	conn = sqlite3.connect('tempdb.db', detect_types=sqlite3.PARSE_DECLTYPES|sqlite3.PARSE_COLNAMES)
+	conn = sqlite3.connect(picellar_config.DB_PATH, detect_types=sqlite3.PARSE_DECLTYPES|sqlite3.PARSE_COLNAMES)
 	cursor = conn.cursor()
 	cursor.execute("""
 	CREATE TABLE IF NOT EXISTS celltemp(
@@ -238,7 +238,7 @@ def initDB():
 	conn.commit()
 	
 def writeDB(time, t1, t2, t3, hum1, coolingOn, heatingOn, fanOn):
-	conn = sqlite3.connect('tempdb.db', detect_types=sqlite3.PARSE_DECLTYPES|sqlite3.PARSE_COLNAMES)
+	conn = sqlite3.connect(picellar_config.DB_PATH, detect_types=sqlite3.PARSE_DECLTYPES|sqlite3.PARSE_COLNAMES)
 	cursor = conn.cursor()
 	cursor.execute("""INSERT INTO celltemp(time, t1, t2, t3, hum1, coolingOn, heatingOn, fanOn) VALUES(?, ?, ?, ?, ?, ?, ?, ?)""", (
 	time,

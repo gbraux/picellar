@@ -40,3 +40,8 @@ FAN_GPIO = 26
 # COMPRESSOR TIMERS
 COMPRESSOR_TOOGLE_TIME = 5400
 COMPRESSOR_RECOVERY_TIME = 600
+
+# Chemins absolus (independants du repertoire courant)
+import os
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(BASE_DIR, 'tempdb.db')
